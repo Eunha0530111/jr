@@ -1,0 +1,83 @@
+import requests
+import json
+import time
+import random
+
+class IbonCrawler:
+    def __init__(self):
+        self.list_url = "https://ticket.ibon.com.tw/ActivityInfo/GetActivityList"
+        self.detail_url = "https://ticket.ibon.com.tw/api/ActivityInfo/GetDetailData"
+        self.headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/plain, */*",
+            "Origin": "https://ticket.ibon.com.tw",
+        }
+
+    def get_activity_ids(self, count=10):
+        """先抓取最新的活動清單，取得 ID"""
+        payload = {"Category": 1, "SubCategory": 0, "Page": 1, "PageSize": count, "KeyWord": ""}
+        try:
+            res = requests.post(self.list_url, json=payload, headers=self.headers)
+            if res.status_code == 200:
+                data = res.json()
+                return [item['ActivityID'] for item in data.get('ActivityList', [])]
+        except Exception as e:
+            print(f"❌ 抓取列表失敗: {e}")
+        return []
+
+    def get_event_detail(self, activity_id):
+        """抓取單一活動詳情"""
+        # 動態更新 Referer 模擬真實跳轉
+        self.headers["Referer"] = f"https://ticket.ibon.com.tw/ActivityInfo/Details/{activity_id}"
+        payload = {"ActivityID": str(activity_id)}
+        
+        try:
+            res = requests.post(self.detail_url, json=payload, headers=self.headers, timeout=10)
+            if res.status_code == 403:
+                print(f"🚫 [ID:{activity_id}] 被拒絕 (403)，嘗試增加延遲...")
+                return None
+            
+            result = res.json()
+            item = result.get("Item")
+            if not item: return None
+
+            return {
+                "id": item.get("ActivityID"),
+                "title": item.get("ActivityName"),
+                "location": item.get("PlaceName"),
+                "price": item.get("PriceDesc"),
+                "sell_date": item.get("SellDateDesc"),
+                "start_date": item.get("ActivitySDate"),
+                "end_date": item.get("ActivityEDate"),
+                "link": f"https://ticket.ibon.com.tw/ActivityInfo/Details/{activity_id}"
+            }
+        except Exception as e:
+            print(f"💥 抓取 ID {activity_id} 時發生錯誤: {e}")
+            return None
+
+    def run(self):
+        print("🔎 正在獲取最新活動列表...")
+        ids = self.get_activity_ids(5) # 先測試抓 5 個
+        
+        all_data = []
+        for i, aid in enumerate(ids):
+            print(f"📖 [{i+1}/{len(ids)}] 正在解析 ID: {aid}...")
+            detail = self.get_event_detail(aid)
+            
+            if detail:
+                all_data.append(detail)
+                print(f"✅ 成功: {detail['title'][:15]}...")
+            
+            # 重要：模擬人類行為，隨機休息避免被封鎖
+            time.sleep(random.uniform(2, 4))
+
+        # 儲存結果
+        with open('events.json', 'w', encoding='utf-8') as f:
+            json.dump(all_data, f, ensure_ascii=False, indent=4)
+        
+        print(f"\n✨ 任務完成！共抓取 {len(all_data)} 筆資料，已儲存至 events.json")
+
+if __name__ == "__main__":
+    crawler = IbonCrawler()
+    crawler.run()
